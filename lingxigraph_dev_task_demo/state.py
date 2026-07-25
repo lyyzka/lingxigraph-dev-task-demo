@@ -13,6 +13,20 @@ TaskType = Literal[
     "unknown",
 ]
 
+RiskLevel = Literal[
+    "low",
+    "medium",
+    "high",
+    "unknown",
+]
+
+ApprovalAction = Literal[
+    "approve",
+    "reject",
+    "revise",
+    "pending",
+]
+
 
 class DeveloperTaskInput(TypedDict):
     """Input accepted by the graph."""
@@ -28,6 +42,17 @@ class DeveloperTaskState(DeveloperTaskInput, total=False):
 
     normalized_request: str
     task_type: TaskType
+
     analysis: str
     plan_steps: list[str]
+
+    risk_level: RiskLevel
+    risk_reason: str
+    suggested_action: str
+    approval_required: bool
+
+    approval_action: ApprovalAction
+    revised_operation: str
+
+    execution_status: str
     result: str
