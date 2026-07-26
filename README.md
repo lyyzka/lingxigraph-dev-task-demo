@@ -454,7 +454,7 @@ finalize
 
 输入不同请求后，Studio 中应只执行对应的一个业务分支。
 
-## Stage 2 Studio 截图
+### Stage 2 Studio 截图
 
 ![Stage 2 Conditional Routing](docs/images/stage2-routing.png)
 
@@ -474,3 +474,87 @@ finalize
 - 进程重启恢复。
 
 所有节点只生成模拟分析和建议步骤，不执行具有破坏性的真实系统操作。
+
+## Stage 3.1：自动重试与 SQLite Checkpoint
+
+Day 5 在 Stage 3 HITL 工作流的基础上加入了两类持久化执行能力：
+
+1. 确定性的瞬时故障模拟与节点自动重试；
+2. 基于 SQLite 的图状态持久化和跨进程恢复。
+
+### 确定性自动重试
+
+`simulate_execution` 节点配置了 `RetryPolicy`：
+
+- `simulate_failure=false`：第一次执行即成功；
+- `simulate_failure=true`：第一次抛出
+  `SimulatedTransientError`，第二次自动重试并成功；
+- 最大尝试次数为 2；
+- 测试中关闭等待时间与随机抖动；
+- 只重试明确声明的瞬时异常。
+
+失败次数由进程内的 `FailureSimulator` 记录，而不是由失败节点
+修改图状态。原因是节点抛出异常时，本次状态更新不会作为成功结果提交。
+
+### SQLite Checkpoint
+
+本地持久化文件为：
+
+```text
+data/checkpoints.sqlite
+```
+
+该文件被 `.gitignore` 忽略，仓库仅保留 `data/.gitkeep`。
+
+生产演示图使用 `SqliteSaver`，单元测试使用 `InMemorySaver`
+ 或 `tmp_path` 下的临时 SQLite 文件，避免固定 `thread_id`
+ 在多次测试之间产生状态污染。
+
+### 跨进程恢复
+
+恢复脚本：
+
+```
+uv run python scripts/resume_from_checkpoint.py --help
+```
+
+启动并暂停高风险任务：
+
+```
+uv run python scripts/resume_from_checkpoint.py \
+  start \
+  --thread-id demo-recovery-001 \
+  --request "使用 git push --force 推送代码"
+```
+
+读取持久化状态：
+
+```
+uv run python scripts/resume_from_checkpoint.py \
+  status \
+  --thread-id demo-recovery-001
+```
+
+在新的 Python 进程中继续执行：
+
+```
+uv run python scripts/resume_from_checkpoint.py \
+  resume \
+  --thread-id demo-recovery-001 \
+  --action approve
+```
+
+支持的审批动作包括：
+
+- `approve`：继续模拟执行；
+- `reject`：结束流程，不进入执行节点；
+- `revise`：替换操作并重新进行风险评估。
+
+恢复时，`interrupt()` 所在的 `approval_gate` 节点会重新进入，
+ 但已经完成并提交的前驱节点不会从头执行。
+
+### 安全边界
+
+本项目的执行节点只生成模拟结果，不运行 Shell 命令、不修改数据库、
+ 不操作远程仓库，也不改变真实系统状态。
+ 

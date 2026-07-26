@@ -2,8 +2,15 @@
 
 from __future__ import annotations
 
+from lingxigraph import InMemorySaver
+
 from lingxigraph_dev_task_demo.failure import failure_simulator
-from lingxigraph_dev_task_demo.graphs.stage3_approval import graph
+from lingxigraph_dev_task_demo.graphs.stage3_approval import (
+    build_graph,
+)
+
+
+graph = build_graph(InMemorySaver())
 
 
 def graph_config(thread_id: str) -> dict[str, dict[str, str]]:

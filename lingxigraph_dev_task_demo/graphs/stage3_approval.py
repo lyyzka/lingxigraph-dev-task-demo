@@ -8,13 +8,16 @@ from typing import Literal
 from lingxigraph import (
     END,
     START,
-    InMemorySaver,
+    Checkpointer,
     RetryPolicy,
     Runtime,
     StateGraph,
     interrupt,
 )
 
+from lingxigraph_dev_task_demo.checkpoint import (
+    create_sqlite_saver,
+)
 from lingxigraph_dev_task_demo.failure import (
     SimulatedTransientError,
     failure_simulator,
@@ -363,7 +366,7 @@ builder = StateGraph(
     DeveloperTaskState,
     context_schema=Stage2Context,
     name="stage3_approval",
-    version="0.3.0",
+    version="0.3.1",
 )
 
 builder.add_node("normalize_request", normalize_request)
@@ -444,7 +447,14 @@ builder.add_edge("apply_revision", "operate_task")
 builder.add_edge("simulate_execution", "finalize")
 builder.add_edge("finalize", END)
 
-checkpointer = InMemorySaver()
-graph = builder.compile(
-    checkpointer=checkpointer,
-)
+
+def build_graph(checkpointer: Checkpointer):
+    """Compile Stage 3 with the supplied checkpoint backend."""
+
+    return builder.compile(
+        checkpointer=checkpointer,
+    )
+
+
+checkpointer = create_sqlite_saver()
+graph = build_graph(checkpointer)

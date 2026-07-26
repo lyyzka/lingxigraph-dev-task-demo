@@ -4,10 +4,15 @@ from __future__ import annotations
 
 import pytest
 
-from lingxigraph import Command
+from lingxigraph import Command, InMemorySaver
 
-from lingxigraph_dev_task_demo.graphs.stage3_approval import graph
+from lingxigraph_dev_task_demo.graphs.stage3_approval import (
+    build_graph,
+)
 from lingxigraph_dev_task_demo.state import RiskLevel
+
+
+graph = build_graph(InMemorySaver())
 
 
 def graph_config(thread_id: str) -> dict[str, dict[str, str]]:
@@ -106,9 +111,7 @@ def test_approve_resumes_and_simulates_execution() -> None:
     assert resumed["approval_action"] == "approve"
     assert resumed["execution_status"] == "simulated"
     assert resumed["risk_level"] == "high"
-    assert resumed["normalized_request"] == (
-        "使用 git push --force 推送代码"
-    )
+    assert resumed["normalized_request"] == ("使用 git push --force 推送代码")
 
     assert "审批动作：approve" in resumed["result"]
     assert "执行状态：simulated" in resumed["result"]
@@ -172,9 +175,7 @@ def test_revise_replaces_operation_and_reassesses_risk() -> None:
 
     assert "__interrupt__" not in resumed
     assert resumed["approval_action"] == "revise"
-    assert resumed["normalized_request"] == (
-        "查看日志并创建新分支"
-    )
+    assert resumed["normalized_request"] == ("查看日志并创建新分支")
 
     # 证明新操作重新经过了 assess_risk，而不是沿用原来的 high。
     assert resumed["risk_level"] == "low"
@@ -287,10 +288,7 @@ def test_low_risk_updates_include_simulated_execution() -> None:
         )
     )
 
-    node_names = [
-        next(iter(update))
-        for update in updates
-    ]
+    node_names = [next(iter(update)) for update in updates]
 
     assert node_names == [
         "normalize_request",
