@@ -54,5 +54,7 @@ class DeveloperTaskState(DeveloperTaskInput, total=False):
     approval_action: ApprovalAction
     revised_operation: str
 
+    simulate_failure: bool
     execution_status: str
+    execution_attempts: int
     result: str

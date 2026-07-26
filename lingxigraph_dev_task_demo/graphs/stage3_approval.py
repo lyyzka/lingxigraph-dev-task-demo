@@ -2,17 +2,23 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Literal
 
 from lingxigraph import (
     END,
     START,
     InMemorySaver,
+    RetryPolicy,
     Runtime,
     StateGraph,
     interrupt,
 )
 
+from lingxigraph_dev_task_demo.failure import (
+    SimulatedTransientError,
+    failure_simulator,
+)
 from lingxigraph_dev_task_demo.graphs.stage2_router import (
     Stage2Context,
     debug_task,
@@ -146,11 +152,7 @@ def approval_gate(
         raw_action = decision.get("action")
         raw_revision = decision.get("revised_operation", "")
 
-        revised_operation = (
-            raw_revision
-            if isinstance(raw_revision, str)
-            else ""
-        )
+        revised_operation = raw_revision if isinstance(raw_revision, str) else ""
 
         if raw_action == "approve":
             action = "approve"
@@ -207,9 +209,7 @@ def apply_revision(
 ) -> dict[str, str | bool]:
     """Replace the operation and send it through risk assessment again."""
 
-    revised_operation = normalize_whitespace(
-        state.get("revised_operation", "")
-    )
+    revised_operation = normalize_whitespace(state.get("revised_operation", ""))
 
     runtime.stream_writer(
         {
@@ -233,11 +233,36 @@ def apply_revision(
 def simulate_execution(
     state: DeveloperTaskState,
     runtime: Runtime[Stage2Context],
-) -> dict[str, str]:
-    """Simulate an approved or non-high-risk operation.
+) -> dict[str, str | int]:
+    """Simulate execution with an optional first-attempt failure.
 
     This node never executes shell commands or changes the real system.
+    Failure bookkeeping lives outside graph state because a failed node
+    invocation does not commit a successful state update.
     """
+
+    configurable = runtime.config.get("configurable", {})
+    thread_id = "unknown-thread"
+
+    if isinstance(configurable, Mapping):
+        raw_thread_id = configurable.get("thread_id")
+        if raw_thread_id:
+            thread_id = str(raw_thread_id)
+
+    failure_key = f"{thread_id}:simulate_execution"
+    attempt = failure_simulator.next_attempt(failure_key)
+
+    if state.get("simulate_failure", False) and attempt == 1:
+        runtime.stream_writer(
+            {
+                "stage": "simulate_execution",
+                "message": "模拟瞬时故障，等待自动重试",
+                "attempt": attempt,
+                "execution_status": "retryable_failure",
+            }
+        )
+
+        raise SimulatedTransientError("deterministic first-attempt failure")
 
     runtime.stream_writer(
         {
@@ -247,11 +272,14 @@ def simulate_execution(
                 "risk_level",
                 "unknown",
             ),
+            "attempt": attempt,
+            "execution_status": "simulated",
         }
     )
 
     return {
         "execution_status": "simulated",
+        "execution_attempts": attempt,
     }
 
 
@@ -356,6 +384,12 @@ builder.add_node("apply_revision", apply_revision)
 builder.add_node(
     "simulate_execution",
     simulate_execution,
+    retry=RetryPolicy(
+        max_attempts=2,
+        initial_interval=0,
+        jitter=False,
+        retry_on=SimulatedTransientError,
+    ),
 )
 builder.add_node("finalize", finalize)
 
