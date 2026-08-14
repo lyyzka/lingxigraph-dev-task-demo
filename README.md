@@ -2,66 +2,130 @@
 
 一个不依赖大模型的 LingxiGraph 最小技术验证项目，用于逐步演示状态图、条件路由、流式事件、人工审批、自动重试和 Checkpoint 恢复。
 
-## 环境要求
+## 项目目标
+
+本项目不是面向真实系统操作的开发 Agent，而是一个用于学习、
+框架验证和技术展示的 LingxiGraph 最小 Demo。
+
+它使用普通 Python 规则代替大语言模型，通过三个阶段逐步验证：
+
+```text
+v0.1 Pipeline
+状态传递 + 流式事件
+
+        ↓
+
+v0.2 Routing
+确定性分类 + 条件边
+
+        ↓
+
+v0.3 HITL
+风险评估 + interrupt/resume
++ RetryPolicy
++ SQLite Checkpoint
++ 跨进程恢复
+```
+
+核心能力：
+
+- `StateGraph` 状态传递；
+- 确定性条件路由；
+- `updates` / `custom` 流式事件；
+- 结构化风险评估；
+- Human-in-the-Loop；
+- `interrupt` / `Command(resume=...)`；
+- 节点自动重试；
+- SQLite Checkpoint；
+- 相同 `thread_id` 的跨进程状态恢复。
+
+> 本项目不执行真实 Shell 命令，不修改真实数据库，
+>  不操作远程服务器或生产环境。
+
+## 最终架构
+
+```text
+                         ┌───────────────────┐
+User Request ───────────▶│ normalize_request │
+                         └─────────┬─────────┘
+                                   ↓
+                         ┌───────────────────┐
+                         │   classify_task   │
+                         └─────────┬─────────┘
+                                   │
+          ┌──────────────┬─────────┼──────────────┐
+          ↓              ↓         ↓              ↓
+      explain        implement    debug         operate
+          │              │         │              │
+          │              │         │              ↓
+          │              │         │        assess_risk
+          │              │         │              │
+          │              │         │       high risk?
+          │              │         │          ┌───┴───┐
+          │              │         │          no     yes
+          │              │         │          │       │
+          │              │         │          │   interrupt
+          │              │         │          │       │
+          │              │         │          │   approve /
+          │              │         │          │   reject /
+          │              │         │          │   revise
+          │              │         │          │       │
+          └──────────────┴─────────┴──────────┴───────┐
+                                                     ↓
+                                                  finalize
+```
+
+## 5 分钟快速开始
+
+### 1. 环境
 
 - macOS
 - Python 3.13.12
 - uv
 - LingxiGraph 2.x
 
-## 安装
+验证 Python：
 
 ```bash
+uv run python --version
+```
+
+### 2.安装依赖
+
+```
 uv sync
 ```
 
-## 启动本地开发服务器
+### 3.启动本地开发服务器
 
 ```
 uv run lingxigraph dev
 ```
 
-## Studio 地址：
+Studio：
 
 ```
 http://127.0.0.1:8124/studio/
 ```
 
-## 验证 Python 版本
+本地 `dev` 模式使用内嵌 Worker，验证本项目无需自行启动
+ PostgreSQL 或 Redis。
+
+#### 4.运行测试
 
 ```
-uv run python --version
+uv run pytest -q
+uv run ruff check .
+uv run mypy lingxigraph_dev_task_demo
 ```
 
-## Develop
+当前验证结果：
 
-```bash
-lingxigraph dev
 ```
-
-Runs an in-memory Agent Server with an embedded Worker and opens the Studio at
-http://localhost:8124/studio — no PostgreSQL or Redis required.
-
-## Deploy (Docker Compose, single server)
-
-```bash
-lingxigraph up
+55 passed
+Ruff: passed
+mypy: passed
 ```
-
-Brings up PostgreSQL, Redis, migrations and the Agent Server (with embedded
-Worker) on http://localhost:8124. Studio is served at `/studio`.
-
-## Build the image
-
-```bash
-lingxigraph build
-```
-
-## Layout
-
-- `lingxigraph_dev_task_demo/graph.py` — your trusted agent graph.
-- `lingxigraph.json` — the manifest the Worker imports at deploy time.
-- `docker-compose.yml` — single-server production topology.
 
 ## Stage 1：文本处理流水线
 
@@ -173,11 +237,11 @@ task_type: Literal[
 
 ### 节点职责
 
-### `normalize_request`
+`normalize_request`
 
 规范化用户输入，并保留原始请求。
 
-### `classify_task`
+`classify_task`
 
 调用固定的 Python 关键词规则，产生以下任务类型之一：
 
@@ -187,13 +251,13 @@ task_type: Literal[
 - `operate`
 - `unknown`
 
-### `route_task`
+`route_task`
 
 读取 `task_type` 并返回对应的路由名称。
 
 该函数是条件边的路径选择函数，不是独立的图节点，因此不会单独出现在运行轨迹中。
 
-### 业务分支节点
+业务分支节点
 
 - `explain_task`：生成概念解释方案；
 - `implement_task`：生成功能实现方案；
@@ -201,7 +265,7 @@ task_type: Literal[
 - `operate_task`：生成环境操作方案；
 - `unknown_task`：处理无法明确分类的请求。
 
-### `finalize`
+`finalize`
 
 将选中分支产生的分析和步骤汇总为统一结果。
 
@@ -316,7 +380,7 @@ PY
 debug
 ```
 
-### 查看条件路由轨迹
+**查看条件路由轨迹**
 
 ```
 from lingxigraph_dev_task_demo.graph import graph
@@ -339,7 +403,7 @@ normalize_request
 
 其他业务分支不会执行。
 
-### 自定义流式事件
+**自定义流式事件**
 
 ```
 from lingxigraph_dev_task_demo.graph import graph
@@ -458,11 +522,11 @@ finalize
 
 ![Stage 2 Conditional Routing](docs/images/stage2-routing.png)
 
-### 当前阶段限制
+### Stage 2 阶段边界
 
-当前版本主要验证 LingxiGraph 的状态图和确定性路由能力。
+在 `v0.2-routing` 阶段，本项目主要验证 LingxiGraph 的状态图和确定性路由能力。
 
-暂时不包含：
+该阶段尚未包含：
 
 - 大语言模型调用；
 - 真实 Shell 命令执行；
@@ -473,9 +537,199 @@ finalize
 - 自动重试；
 - 进程重启恢复。
 
-所有节点只生成模拟分析和建议步骤，不执行具有破坏性的真实系统操作。
+其中风险评估、人工审批、自动重试和 SQLite Checkpoint
+已在后续 Stage 3 中实现。
 
-## Stage 3.1：自动重试与 SQLite Checkpoint
+整个项目始终只生成模拟分析、建议步骤和模拟执行结果，
+不会执行具有破坏性的真实系统操作。
+
+## Stage 3：风险评估与 Human-in-the-Loop
+
+Stage 3 在确定性条件路由的基础上，为 `operate` 类型任务增加风险评估、
+人工审批和模拟执行。
+
+核心路径：
+
+```text
+START
+  ↓
+normalize_request
+  ↓
+classify_task
+  ↓
+operate_task
+  ↓
+assess_risk
+  ↓
+high risk?
+  ├── no ───────────────→ simulate_execution
+  │
+  └── yes
+       ↓
+   approval_gate
+       ↓
+   interrupt
+       ↓
+ approve / reject / revise
+       │
+       ├── approve ─────→ simulate_execution
+       │
+       ├── reject ──────→ finalize
+       │
+       └── revise
+              ↓
+         assess_risk
+              ↓
+           ...
+```
+
+### 风险状态
+
+操作类任务使用以下结构化状态描述风险：
+
+```
+risk_level
+risk_reason
+suggested_action
+approval_required
+```
+
+风险等级包括：
+
+- `low`
+- `medium`
+- `high`
+- `unknown`
+
+只有 `high` 风险任务触发人工审批。
+
+### 风险规则
+
+| 风险等级 | 示例                                                         |
+| -------- | ------------------------------------------------------------ |
+| `low`    | 查看日志、读取配置、运行测试、代码格式化、静态检查           |
+| `medium` | 安装依赖、修改本地配置、重启开发服务、创建数据库表           |
+| `high`   | `rm -rf`、清空数据库、`DROP TABLE`、生产环境部署、数据库迁移、`git push --force`、删除持久化数据、停止生产服务 |
+
+风险判断完全由确定性的 Python 规则实现，不调用大模型。
+
+当一个请求同时命中多个风险等级时，采用固定优先级：
+
+```
+high > medium > low
+```
+
+因此相同操作会稳定获得相同风险结果。
+
+### High Risk Interrupt
+
+例如输入：
+
+```
+使用 git push --force 将代码推送到生产分支
+```
+
+工作流会进入：
+
+```
+operate
+→ assess_risk
+→ high
+→ approval_gate
+→ interrupt
+```
+
+中断会向调用方暴露结构化信息，包括：
+
+```
+task
+risk_level
+risk_reason
+suggested_action
+allowed_actions
+```
+
+允许的人工操作为：
+
+```
+approve
+reject
+revise
+```
+
+#### Approve
+
+`approve` 保留原操作并继续进入模拟执行节点：
+
+```
+interrupt
+→ approve
+→ simulate_execution
+→ finalize
+```
+
+即使人工批准，本项目也不会执行真实 Shell 命令。
+
+#### Reject
+
+`reject` 终止操作：
+
+```
+interrupt
+→ reject
+→ finalize
+```
+
+不会进入 `simulate_execution`。
+
+#### Revise
+
+`revise` 使用新的操作替换原始操作，并重新进入风险评估：
+
+```
+interrupt
+→ revise
+→ replace operation
+→ assess_risk
+```
+
+`revise` 不会直接绕过风险节点。
+
+例如可以将：
+
+```
+使用 git push --force 将代码推送到生产分支
+```
+
+修改为：
+
+```
+创建新的功能分支并提交 Pull Request
+```
+
+新操作随后会重新接受风险评估。
+
+如果修改后的操作仍然属于高风险任务，则会再次触发 `interrupt`。
+
+### Stage 3 Studio 截图
+
+High-risk interrupt：
+
+![Stage 3 Interrupt](docs/images/stage3-interrupt.png)
+
+Approve：
+
+![Stage 3 Approve](docs/images/stage3-approve.png)
+
+Reject：
+
+![Stage 3 Reject](docs/images/stage3-reject.png)
+
+Revise：
+
+![](/Volumes/lcy_out/Projects/LingXi/lingxigraph-dev-task-demo/docs/images/stage3-revise.png)
+
+## Stage 3 Reliability：自动重试与 SQLite Checkpoint
 
 Day 5 在 Stage 3 HITL 工作流的基础上加入了两类持久化执行能力：
 
@@ -495,6 +749,14 @@ Day 5 在 Stage 3 HITL 工作流的基础上加入了两类持久化执行能力
 
 失败次数由进程内的 `FailureSimulator` 记录，而不是由失败节点
 修改图状态。原因是节点抛出异常时，本次状态更新不会作为成功结果提交。
+
+### Retry 演示
+
+开启确定性故障模拟后，`simulate_execution` 第一次执行抛出
+`SimulatedTransientError`，随后由 `RetryPolicy` 自动重试，
+第二次执行成功。
+
+![Retry Events](docs/images/retry-events.png)
 
 ### SQLite Checkpoint
 
@@ -553,8 +815,18 @@ uv run python scripts/resume_from_checkpoint.py \
 恢复时，`interrupt()` 所在的 `approval_gate` 节点会重新进入，
  但已经完成并提交的前驱节点不会从头执行。
 
+### Checkpoint 跨进程恢复演示
+
+同一个 `thread_id` 的高风险任务首先运行到 `interrupt`，
+随后原 Python 进程退出。
+
+新的 Python 进程可以从 SQLite Checkpoint 中读取该线程状态，
+并使用相同 `thread_id` 继续执行。
+
+![Checkpoint Recovery](docs/images/checkpoint-recovery.png)
+
 ### 安全边界
 
 本项目的执行节点只生成模拟结果，不运行 Shell 命令、不修改数据库、
  不操作远程仓库，也不改变真实系统状态。
- 
+
